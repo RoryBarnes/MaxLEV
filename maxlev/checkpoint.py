@@ -148,6 +148,26 @@ def fnValidateCheckpoint(dictCheckpoint, listParamNames, daBounds):
                          daBounds)
 
 
+def ftBestMemberFromCheckpoint(dictCheckpoint, listParamNames, daBounds):
+    """
+    Return (best parameters, best value, generations completed).
+
+    The best member is found from the stored population and energies,
+    after checking that the checkpoint belongs to this problem.
+    """
+    fnValidateCheckpoint(dictCheckpoint, listParamNames, daBounds)
+    daPopulation = fdaPopulationFromCheckpoint(dictCheckpoint)
+    daEnergies = fdaEnergiesFromCheckpoint(dictCheckpoint, len(daPopulation))
+    dictBest = fdictFindBestMember(daPopulation, daEnergies)
+    if dictBest["daBestParameters"] is None:
+        raise CheckpointError(
+            "Checkpoint has no member with a known objective value; "
+            "resume it to evaluate the population")
+    return (np.array(dictBest["daBestParameters"], dtype=float),
+            dictBest["dBestValue"],
+            fiGenerationsFromCheckpoint(dictCheckpoint))
+
+
 def fnValidatePopulation(daPopulation, daBounds):
     """Raise CheckpointError unless the population fits the bounds."""
     daBounds = np.asarray(daBounds, dtype=float)

@@ -41,6 +41,12 @@ Command-Line Options
     checkpoint file (``<name>_checkpoint.json`` by default). See
     :ref:`resuming`.
 
+``--results-from-checkpoint [CHECKPOINT]``
+    Write the results file and input files for the best member of a
+    checkpoint, without running a search. Use it when a run stopped before
+    it finished. Without a path, ``MaxLEV`` reads the configured checkpoint
+    file. Cannot be combined with ``--resume``. See :ref:`checkpointresults`.
+
 Examples
 --------
 
@@ -67,6 +73,12 @@ Continue a run that stopped (power loss, killed job, closed session):
 .. code-block:: bash
 
     maxlev myconfig.json --resume
+
+Write the results of the best point found so far by a run that stopped:
+
+.. code-block:: bash
+
+    maxlev myconfig.json --results-from-checkpoint
 
 Output Files
 ------------
@@ -161,3 +173,31 @@ external evaluation log. Those members are evaluated when the run resumes, and
 resuming with ``--maxiter`` equal to the completed generations evaluates the
 population without running a new generation and saves the values in a fresh
 checkpoint.
+
+.. _checkpointresults:
+
+Results of an Incomplete Run
+----------------------------
+
+``MaxLEV`` writes its results file only when a search ends. If a run stops
+early and will not be resumed, its checkpoint still holds every member of the
+last completed generation and each member's objective value. To write the
+results of the best of them, run:
+
+.. code-block:: bash
+
+    maxlev myconfig.json --results-from-checkpoint
+
+``MaxLEV`` checks that the checkpoint's parameter names and bounds match the
+configuration, picks the member with the lowest objective value, and writes
+the same results file and input files as a finished run. No search runs: the
+only simulation is the one that computes the model predictions at the best
+point (plus the evolution plot's simulations, if ``plot_evolution`` is set).
+The results file states where the values came from, for example::
+
+    Source: best member of checkpoint myrun_checkpoint.json after 45
+    generations (maxiter 50)
+
+A search that stops early may not have converged, so treat these values as
+the best point found so far. Resume the run with ``--resume`` to finish the
+search.

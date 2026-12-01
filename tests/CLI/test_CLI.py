@@ -1,5 +1,6 @@
 """Test command-line interface for MaxLEV."""
 
+import numpy as np
 import pytest
 import json
 import tempfile
@@ -335,3 +336,130 @@ class TestResumeOption:
                 _fnRunOptimization(MagicMock())
         assert exc_info.value.code == 1
         assert 'stale checkpoint' in capsys.readouterr().out
+
+
+class TestResultsFromCheckpointOption:
+    """Tests for writing results from a checkpoint without a search."""
+
+    @staticmethod
+    def fdaSamplePopulation():
+        """Return six members spread inside the sample bounds."""
+        return np.linspace([0.1, 1.0], [0.9, 9.0], 6)
+
+    @staticmethod
+    def fsWriteSampleCheckpoint(pathDirectory, daEnergies=None):
+        """Write a two-parameter checkpoint and return its path."""
+        from maxlev.checkpoint import fdictBuildCheckpoint, fnWriteCheckpoint
+        daPopulation = TestResultsFromCheckpointOption.fdaSamplePopulation()
+        if daEnergies is None:
+            daEnergies = np.array([5.0, 4.0, 1.5, 3.0, 2.0, 6.0])
+        sPath = str(pathDirectory / 'venusFit_checkpoint.json')
+        fnWriteCheckpoint(sPath, fdictBuildCheckpoint(
+            ['x1', 'x2'], [[0.0, 1.0], [0.0, 10.0]], daPopulation,
+            daEnergies, 45))
+        return sPath
+
+    @staticmethod
+    def fmodelBuildMock():
+        """Return a model mock matching the sample checkpoint."""
+        model = MagicMock()
+        model.listParamNames = ['x1', 'x2']
+        model.bounds = np.array([[0.0, 1.0], [0.0, 10.0]])
+        model.dFailurePenalty = 1e10
+        return model
+
+    @staticmethod
+    def fconfigBuildMock(sPath):
+        """Return a config mock that reports from the checkpoint at sPath."""
+        config = MagicMock()
+        config.optimizer = {'results_checkpoint_file': sPath, 'maxiter': 50}
+        config.output_settings = {}
+        return config
+
+    def test_bare_option_uses_checkpoint_file(self):
+        """Test that the option alone reports the configured checkpoint."""
+        dictOptimizer = TestResumeOption.fnApplyCheckpointArguments(
+            ['--results-from-checkpoint'], {})
+        assert dictOptimizer['results_checkpoint_file'] == \
+            'venusFit_checkpoint.json'
+        assert 'resume_file' not in dictOptimizer
+
+    def test_option_path_is_used(self):
+        """Test that an explicit checkpoint path is used."""
+        dictOptimizer = TestResumeOption.fnApplyCheckpointArguments(
+            ['--results-from-checkpoint', 'old.json'], {})
+        assert dictOptimizer['results_checkpoint_file'] == 'old.json'
+
+    def test_disabled_checkpoint_exits(self):
+        """Test a clear exit when there is no checkpoint to report."""
+        with pytest.raises(SystemExit) as exc_info:
+            TestResumeOption.fnApplyCheckpointArguments(
+                ['--results-from-checkpoint'], {'checkpoint_file': None})
+        assert exc_info.value.code == 1
+
+    def test_cannot_combine_with_resume(self):
+        """Test that resuming and reporting are mutually exclusive."""
+        with patch('sys.argv', ['maxlev', 'config.json', '--resume',
+                                '--results-from-checkpoint']):
+            with pytest.raises(SystemExit):
+                fParseArgs()
+
+    def test_main_reports_without_searching(self):
+        """Test that main reports the checkpoint instead of optimizing."""
+        config = MagicMock()
+        config.name = 'venusFit'
+        config.optimizer = {}
+        with patch('sys.argv', ['maxlev', 'config.json',
+                                '--results-from-checkpoint']), \
+                patch('maxlev.cli._fLoadConfig', return_value=config), \
+                patch('maxlev.cli._fnValidateConfig'), \
+                patch('maxlev.cli._fnRunOptimization') as mockOptimize, \
+                patch('maxlev.cli._fnReportCheckpointResults') as mockReport:
+            main()
+        mockReport.assert_called_once_with(config)
+        mockOptimize.assert_not_called()
+
+    def test_reports_best_member_with_source_note(self, tmp_path):
+        """Test that the best member and its provenance are reported."""
+        from maxlev.cli import _fnReportCheckpointResults
+        sPath = self.fsWriteSampleCheckpoint(tmp_path)
+        with patch('maxlev.cli._fInitializeModel',
+                   return_value=(self.fmodelBuildMock(), MagicMock())), \
+                patch('maxlev.cli._fnReportResults') as mockReport:
+            _fnReportCheckpointResults(self.fconfigBuildMock(sPath))
+        listArguments = mockReport.call_args.args
+        np.testing.assert_array_equal(listArguments[0],
+                                      self.fdaSamplePopulation()[2])
+        assert listArguments[1] == 1.5
+        sNote = mockReport.call_args.kwargs['sSourceNote']
+        assert sPath in sNote and 'after 45 generations (maxiter 50)' in sNote
+
+    def test_missing_checkpoint_exits(self, tmp_path, capsys):
+        """Test a clear exit when the checkpoint does not exist."""
+        from maxlev.cli import _fnReportCheckpointResults
+        sPath = str(tmp_path / 'absent.json')
+        with patch('maxlev.cli._fInitializeModel',
+                   return_value=(self.fmodelBuildMock(), MagicMock())):
+            with pytest.raises(SystemExit) as exc_info:
+                _fnReportCheckpointResults(self.fconfigBuildMock(sPath))
+        assert exc_info.value.code == 1
+        assert 'not found' in capsys.readouterr().out
+
+    def test_all_failed_members_exit(self, tmp_path, capsys):
+        """Test that a checkpoint of failed simulations has no results."""
+        from maxlev.cli import _fnReportCheckpointResults
+        sPath = self.fsWriteSampleCheckpoint(tmp_path, np.full(6, 1e10))
+        with patch('maxlev.cli._fInitializeModel',
+                   return_value=(self.fmodelBuildMock(), MagicMock())):
+            with pytest.raises(SystemExit) as exc_info:
+                _fnReportCheckpointResults(self.fconfigBuildMock(sPath))
+        assert exc_info.value.code == 1
+        assert 'failure penalty' in capsys.readouterr().out
+
+    def test_completion_banner_names_checkpoint(self, capsys):
+        """Test that a checkpoint report does not claim a finished search."""
+        from maxlev.cli import _fnPrintCompletion
+        _fnPrintCompletion(False, 'Source: checkpoint')
+        sOutput = capsys.readouterr().out
+        assert "checkpoint's best member" in sOutput
+        assert 'completed successfully' not in sOutput

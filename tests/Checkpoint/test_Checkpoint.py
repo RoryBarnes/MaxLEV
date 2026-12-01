@@ -23,6 +23,7 @@ from maxlev.checkpoint import (
     fiGenerationsFromCheckpoint,
     fnValidateCheckpoint,
     fnWriteCheckpoint,
+    ftBestMemberFromCheckpoint,
 )
 from maxlev.optimizer import Optimizer
 
@@ -223,6 +224,47 @@ class TestCheckpointValidation:
         """Test that a checkpoint must state its generation count."""
         with pytest.raises(CheckpointError, match='non-negative'):
             fiGenerationsFromCheckpoint({})
+
+
+class TestBestMemberFromCheckpoint:
+    """Tests for reading the best member of a checkpoint."""
+
+    def test_returns_lowest_energy_member(self):
+        """Test the best parameters, value and generation count."""
+        daPopulation = fdaBuildPopulation()
+        daEnergies = np.array([fdQuadratic(d) for d in daPopulation])
+        daBest, dBest, iCompleted = ftBestMemberFromCheckpoint(
+            fdictBuildSampleCheckpoint(iGenerationsCompleted=45),
+            LIST_PARAMETER_NAMES, DA_BOUNDS)
+        iBest = int(np.argmin(daEnergies))
+        np.testing.assert_array_equal(daBest, daPopulation[iBest])
+        assert dBest == daEnergies[iBest]
+        assert iCompleted == 45
+
+    def test_skips_members_with_unknown_values(self):
+        """Test that a member without an objective value is not chosen."""
+        dictCheckpoint = fdictBuildSampleCheckpoint()
+        daEnergies = np.array(dictCheckpoint['daPopulationEnergies'])
+        iBest = int(np.argmin(daEnergies))
+        dictCheckpoint['daPopulationEnergies'][iBest] = None
+        dBestKnown = np.min(np.delete(daEnergies, iBest))
+        tBest = ftBestMemberFromCheckpoint(
+            dictCheckpoint, LIST_PARAMETER_NAMES, DA_BOUNDS)
+        assert tBest[1] == dBestKnown
+
+    def test_no_known_values_raise(self):
+        """Test that an unevaluated population has no best member."""
+        dictCheckpoint = fdictBuildSampleCheckpoint()
+        del dictCheckpoint['daPopulationEnergies']
+        with pytest.raises(CheckpointError, match='no member'):
+            ftBestMemberFromCheckpoint(dictCheckpoint, LIST_PARAMETER_NAMES,
+                                       DA_BOUNDS)
+
+    def test_other_problem_raises(self):
+        """Test that a checkpoint of different parameters is rejected."""
+        with pytest.raises(CheckpointError, match='parameters'):
+            ftBestMemberFromCheckpoint(fdictBuildSampleCheckpoint(),
+                                       ['x1', 'y2'], DA_BOUNDS)
 
 
 class TestCachedObjective:
