@@ -282,6 +282,22 @@ class TestSaveResults:
             assert 'Maximum Likelihood' in content
             assert '1.500000e+02' in content or '150' in content
 
+    def test_source_note_follows_title(self):
+        """Test that a source note is written under the results title."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            results_file = Path(tmpdir) / "results.txt"
+            config = MagicMock()
+            config.name = "TestRun"
+            config.parameters = [MockParam(name='test.dParam', bounds=(0, 200))]
+            config.observables = []
+            config.vplanet = {'inpath': tmpdir}
+            sNote = "Source: best member of checkpoint c.json after 45 generations"
+            fnSaveResults(np.array([150.0]), 0.4, config, MagicMock(),
+                          {'results_file': str(results_file)},
+                          sSourceNote=sNote)
+            listLines = results_file.read_text().splitlines()
+            assert listLines[2] == sNote
+
     def test_handles_simulation_failure_gracefully(self):
         """Test that fnSaveResults handles simulation failures."""
         with tempfile.TemporaryDirectory() as tmpdir:

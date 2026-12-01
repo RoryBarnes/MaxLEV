@@ -116,15 +116,15 @@ def _fsReplacedLine(sLine, sParamName, dNewValue):
 
 def fnSaveResults(daBestParams: np.ndarray, dBestValue: float,
                   config, model, dictOutputSettings: Dict[str, Any],
-                  prior_collection=None):
-    """Save optimization results to file."""
+                  prior_collection=None, sSourceNote=None):
+    """Save optimization results to file, with an optional source note."""
     sFilepath = dictOutputSettings.get('results_file',
                                        'maxlike_results.txt')
     bHasPriors = (prior_collection is not None
                   and prior_collection.fbHasPriors())
 
     with open(sFilepath, 'w') as f:
-        _fnWriteHeader(f, config.name, bHasPriors)
+        _fnWriteHeader(f, config.name, bHasPriors, sSourceNote)
         _fnWriteParameters(f, config.parameters, daBestParams, bHasPriors)
         _fnWriteStatistics(f, dBestValue, bHasPriors, model,
                            daBestParams, prior_collection)
@@ -136,13 +136,16 @@ def fnSaveResults(daBestParams: np.ndarray, dBestValue: float,
     fnGenerateMaxLEVInputFiles(daBestParams, config)
 
 
-def _fnWriteHeader(f, sName, bHasPriors):
-    """Write the results file header."""
+def _fnWriteHeader(f, sName, bHasPriors, sSourceNote=None):
+    """Write the results file header and, if given, where it came from."""
     if bHasPriors:
         f.write(f"{sName} Maximum A Posteriori (MAP) Estimation\n")
     else:
         f.write(f"{sName} Maximum Likelihood Estimation\n")
-    f.write("=" * 70 + "\n\n")
+    f.write("=" * 70 + "\n")
+    if sSourceNote:
+        f.write(f"{sSourceNote}\n")
+    f.write("\n")
 
 
 def _fnWriteParameters(f, listParams, daBestParams, bHasPriors):
