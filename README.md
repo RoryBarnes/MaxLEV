@@ -15,7 +15,7 @@
   <a href="https://codecov.io/gh/RoryBarnes/MaxLEV">
   <img src="https://codecov.io/gh/RoryBarnes/MaxLEV/branch/main/graph/badge.svg">
   </a>
-    <img src="https://img.shields.io/badge/Python-3.9--3.12-orange.svg"></a><br>
+    <img src="https://img.shields.io/badge/Python-3.9--3.14-orange.svg"></a><br>
   <a href="https://github.com/RoryBarnes/MaxLEV/actions/workflows/pip-install.yml">
   <img src="https://github.com/RoryBarnes/MaxLEV/actions/workflows/pip-install.yml/badge.svg">
     <img src = "https://img.shields.io/badge/Platforms-Linux_|%20macOS-darkgreen.svg?style=flat">

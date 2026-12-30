@@ -158,41 +158,30 @@ class TestNegLogLikelihood:
 
         assert result == 1e10
 
-    @patch('maxlev.model.vpi')
-    def test_returns_penalty_for_zero_outputs(self, mock_vpi):
-        """Test that zero outputs return failure penalty."""
+    @staticmethod
+    def fdNegLogLikelihoodForOutputs(mock_vpi, daOutputs):
+        """Return the objective when VPLanet returns daOutputs."""
         mock_vpm = MagicMock()
-        mock_vpm.run_model.return_value = np.array([0.0, 1.0])
+        mock_vpm.run_model.return_value = daOutputs
         mock_vpi.VplanetModel.return_value = mock_vpm
-
-        config = MockConfig()
         likelihood = MagicMock()
-        observable_computer = MagicMock()
-
-        model = MaxLEVModel(config, likelihood, observable_computer)
-
-        daTheta = np.array([1.0, 0.2])
-        result = model.fdNegLogLikelihood(daTheta)
-
-        assert result == 1e10
+        likelihood.compute.return_value = 0.5
+        model = MaxLEVModel(MockConfig(), likelihood, MagicMock())
+        return model.fdNegLogLikelihood(np.array([1.0, 0.2]))
 
     @patch('maxlev.model.vpi')
-    def test_returns_penalty_for_negative_outputs(self, mock_vpi):
-        """Test that negative outputs return failure penalty."""
-        mock_vpm = MagicMock()
-        mock_vpm.run_model.return_value = np.array([-1.0, 1.0])
-        mock_vpi.VplanetModel.return_value = mock_vpm
+    def test_accepts_zero_outputs(self, mock_vpi):
+        """Test that zero outputs (e.g. a dead dynamo) are valid."""
+        dResult = self.fdNegLogLikelihoodForOutputs(
+            mock_vpi, np.array([0.0, 1.0]))
+        assert dResult == 0.5
 
-        config = MockConfig()
-        likelihood = MagicMock()
-        observable_computer = MagicMock()
-
-        model = MaxLEVModel(config, likelihood, observable_computer)
-
-        daTheta = np.array([1.0, 0.2])
-        result = model.fdNegLogLikelihood(daTheta)
-
-        assert result == 1e10
+    @patch('maxlev.model.vpi')
+    def test_accepts_negative_outputs(self, mock_vpi):
+        """Test that negative outputs (e.g. sub-zero Celsius) are valid."""
+        dResult = self.fdNegLogLikelihoodForOutputs(
+            mock_vpi, np.array([-1.0, 1.0]))
+        assert dResult == 0.5
 
     @patch('maxlev.model.vpi')
     def test_returns_likelihood_for_valid_run(self, mock_vpi):

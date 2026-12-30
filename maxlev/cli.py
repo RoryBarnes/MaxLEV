@@ -16,6 +16,9 @@ Examples:
   maxlev config.json --validate   Validate config without running
   maxlev config.json --verbose    Enable verbose output
   maxlev config.json --workers 4  Use 4 parallel workers
+  maxlev config.json --resume     Continue an interrupted run
+  maxlev config.json --results-from-checkpoint
+                                  Write results of a checkpoint's best member
         """
     )
     _fnAddArguments(parser)
@@ -38,6 +41,21 @@ def _fnAddArguments(parser):
                         help='Override output directory')
     parser.add_argument('--workers', type=int, default=None,
                         help='Override number of parallel workers')
+    _fnAddCheckpointArguments(parser)
+
+
+def _fnAddCheckpointArguments(parser):
+    """Register --resume and --results-from-checkpoint (one at a time)."""
+    groupCheckpoint = parser.add_mutually_exclusive_group()
+    groupCheckpoint.add_argument(
+        '--resume', nargs='?', const='', default=None, metavar='CHECKPOINT',
+        help='Continue differential evolution from a checkpoint '
+             '(default: the configured checkpoint_file)')
+    groupCheckpoint.add_argument(
+        '--results-from-checkpoint', nargs='?', const='', default=None,
+        metavar='CHECKPOINT',
+        help='Write the results of the best member of a checkpoint '
+             'without searching (default: the configured checkpoint_file)')
 
 
 def main():
@@ -46,7 +64,10 @@ def main():
     config = _fLoadConfig(args)
     _fnApplyOverrides(args, config)
     _fnValidateConfig(config, args.validate)
-    _fnRunOptimization(config)
+    if config.optimizer.get('results_checkpoint_file'):
+        _fnReportCheckpointResults(config)
+    else:
+        _fnRunOptimization(config)
 
 
 def _fLoadConfig(args):
@@ -101,6 +122,30 @@ def _fnApplyOverrides(args, config):
         if 'de_settings' not in config.optimizer:
             config.optimizer['de_settings'] = {}
         config.optimizer['de_settings']['workers'] = args.workers
+    _fnApplyCheckpointSettings(args, config)
+
+
+def _fnApplyCheckpointSettings(args, config):
+    """Set the checkpoint path (default <name>_checkpoint.json) and the
+    checkpoint to resume from or to report."""
+    config.optimizer.setdefault('checkpoint_file',
+                                f"{config.name}_checkpoint.json")
+    if args.resume is not None:
+        config.optimizer['resume_file'] = _fsCheckpointPath(
+            args.resume, config, '--resume')
+    if args.results_from_checkpoint is not None:
+        config.optimizer['results_checkpoint_file'] = _fsCheckpointPath(
+            args.results_from_checkpoint, config, '--results-from-checkpoint')
+
+
+def _fsCheckpointPath(sArgument, config, sOption):
+    """Return the option's checkpoint path, or the configured default."""
+    sPath = sArgument or config.optimizer['checkpoint_file']
+    if not sPath:
+        print(f"Error: {sOption} needs a checkpoint path because "
+              "checkpoint_file is disabled in the configuration")
+        sys.exit(1)
+    return sPath
 
 
 def _fnValidateConfig(config, bValidateOnly):
@@ -136,6 +181,7 @@ def _fnRunOptimization(config):
     from .observables import ObservableComputer
     from .model import MaxLEVModel, AllSimulationsFailedError
     from .optimizer import Optimizer
+    from .checkpoint import CheckpointError
     from .prior import flistCreatePriors
 
     model, priorCollection = _fInitializeModel(config)
@@ -151,6 +197,9 @@ def _fnRunOptimization(config):
     except AllSimulationsFailedError as e:
         _fnReportAbortedOptimization(e)
         sys.exit(1)
+    except CheckpointError as e:
+        print(f"\nCheckpoint error: {e}")
+        sys.exit(1)
 
     if dBestValue >= model.dFailurePenalty:
         _fnReportFailedOptimization(dBestValue, model)
@@ -160,6 +209,38 @@ def _fnRunOptimization(config):
         daBestParams, dBestValue, config, model,
         config.output_settings, prior_collection=priorCollection,
     )
+
+
+def _fnReportCheckpointResults(config):
+    """Write the results of a checkpoint's best member; run no search."""
+    sPath = config.optimizer['results_checkpoint_file']
+    model, priorCollection = _fInitializeModel(config)
+    daBestParams, dBestValue, iCompleted = _ftReadBestCheckpointMember(
+        sPath, model)
+    sSourceNote = (f"Source: best member of checkpoint {sPath} after "
+                   f"{iCompleted} generations (maxiter "
+                   f"{config.optimizer.get('maxiter', 1000)})")
+    _fnReportResults(
+        daBestParams, dBestValue, config, model, config.output_settings,
+        prior_collection=priorCollection, sSourceNote=sSourceNote,
+    )
+
+
+def _ftReadBestCheckpointMember(sPath, model):
+    """Return a checkpoint's best member, or exit if it has no valid one."""
+    from .checkpoint import (CheckpointError, fdictReadCheckpoint,
+                             ftBestMemberFromCheckpoint)
+    try:
+        tBest = ftBestMemberFromCheckpoint(
+            fdictReadCheckpoint(sPath), model.listParamNames, model.bounds)
+    except CheckpointError as e:
+        print(f"\nCheckpoint error: {e}")
+        sys.exit(1)
+    if tBest[1] >= model.dFailurePenalty:
+        print(f"\nError: every evaluated member of {sPath} failed "
+              "(objective at the failure penalty); there are no results.")
+        sys.exit(1)
+    return tBest
 
 
 def _fInitializeModel(config):
@@ -200,30 +281,43 @@ def _fSelectObjective(model, priorCollection):
 
 
 def _fnReportResults(daBestParams, dBestValue, config, model,
-                     dictOutputSettings, prior_collection=None):
+                     dictOutputSettings, prior_collection=None,
+                     sSourceNote=None):
     """Print results, save files, and report success."""
     from .output import fnSaveResults, fnPlotEvolution
 
     bHasPriors = (prior_collection is not None
                   and prior_collection.fbHasPriors())
+    _fnPrintResultsTitle(bHasPriors, sSourceNote)
+    _fnPrintParameterValues(config.parameters, daBestParams)
+    _fnPrintStatistics(dBestValue, bHasPriors, model,
+                       daBestParams, prior_collection)
 
+    fnSaveResults(daBestParams, dBestValue, config, model,
+                  dictOutputSettings, prior_collection=prior_collection,
+                  sSourceNote=sSourceNote)
+    fnPlotEvolution(daBestParams, config, model, dictOutputSettings)
+    _fnPrintCompletion(bHasPriors, sSourceNote)
+
+
+def _fnPrintResultsTitle(bHasPriors, sSourceNote):
+    """Print the results banner and, if given, where the results came from."""
     print("\n" + "=" * 70)
     if bHasPriors:
         print("Maximum A Posteriori (MAP) Results")
     else:
         print("Maximum Likelihood Results")
     print("=" * 70)
+    if sSourceNote:
+        print(sSourceNote)
 
-    _fnPrintParameterValues(config.parameters, daBestParams)
-    _fnPrintStatistics(dBestValue, bHasPriors, model,
-                       daBestParams, prior_collection)
 
-    fnSaveResults(daBestParams, dBestValue, config, model,
-                  dictOutputSettings, prior_collection=prior_collection)
-    fnPlotEvolution(daBestParams, config, model, dictOutputSettings)
-
+def _fnPrintCompletion(bHasPriors, sSourceNote):
+    """Print the closing banner; a checkpoint report is not a finished run."""
     print("\n" + "=" * 70)
-    if bHasPriors:
+    if sSourceNote:
+        print("Results of the checkpoint's best member written.")
+    elif bHasPriors:
         print("MAP estimation completed successfully!")
     else:
         print("Maximum likelihood estimation completed successfully!")
