@@ -386,12 +386,14 @@ After either optimization, the example directory contains:
         earth_maxlev.in    # Generated with ML values
         sun.in
         vpl.in
+        vpl_maxlev.in      # Points saBodyFiles at earth_maxlev.in
     <method>_results.txt
 
-The ``earth_maxlev.in`` file contains the maximum likelihood parameter values
-and can be run directly with VPLanet:
+The ``earth_maxlev.in`` file contains the maximum likelihood parameter values,
+in the units ``vpl.in`` declares, and ``vpl_maxlev.in`` runs it directly with
+VPLanet:
 
 .. code-block:: bash
 
     cd examples/<Method>
-    vplanet vpl.in
+    vplanet vpl_maxlev.in

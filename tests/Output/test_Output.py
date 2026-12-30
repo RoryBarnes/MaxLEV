@@ -165,8 +165,8 @@ class TestGenerateMaxLEVInputFiles:
             config = MagicMock()
             config.vplanet = {'inpath': tmpdir}
             config.parameters = [
-                MagicMock(bIsShared=False, sFileName='earth', sParamName='dTMan'),
-                MagicMock(bIsShared=False, sFileName='earth', sParamName='dTCMB'),
+                MagicMock(units='', bIsShared=False, sFileName='earth', sParamName='dTMan'),
+                MagicMock(units='', bIsShared=False, sFileName='earth', sParamName='dTCMB'),
             ]
 
             best_params = np.array([3000.0, 4500.0])
@@ -192,8 +192,8 @@ class TestGenerateMaxLEVInputFiles:
             config = MagicMock()
             config.vplanet = {'inpath': tmpdir}
             config.parameters = [
-                MagicMock(bIsShared=False, sFileName='star', sParamName='dLuminosity'),
-                MagicMock(bIsShared=False, sFileName='planet', sParamName='dMass'),
+                MagicMock(units='', bIsShared=False, sFileName='star', sParamName='dLuminosity'),
+                MagicMock(units='', bIsShared=False, sFileName='planet', sParamName='dMass'),
             ]
 
             best_params = np.array([0.9, 1.5])
@@ -209,7 +209,7 @@ class TestGenerateMaxLEVInputFiles:
             config = MagicMock()
             config.vplanet = {'inpath': tmpdir}
             config.parameters = [
-                MagicMock(bIsShared=False, sFileName='nonexistent', sParamName='dParam'),
+                MagicMock(units='', bIsShared=False, sFileName='nonexistent', sParamName='dParam'),
             ]
 
             best_params = np.array([100.0])
@@ -220,9 +220,11 @@ class TestGenerateMaxLEVInputFiles:
 
 class MockParam:
     """Mock parameter for testing."""
-    def __init__(self, name, bounds, sFileName=None, sParamName=None):
+    def __init__(self, name, bounds, sFileName=None, sParamName=None,
+                 units=''):
         self.name = name
         self.bounds = bounds
+        self.units = units
         self.sFileName = sFileName or name.split('.')[0]
         self.sParamName = sParamName or (name.split('.')[1] if '.' in name else name)
         self.bIsShared = False
@@ -549,7 +551,7 @@ class TestSharedParameterOutput:
             config.vplanet = {'inpath': tmpdir}
             config.parameters = [
                 MagicMock(
-                    bIsShared=True,
+                    units='', bIsShared=True,
                     bodies=['planet1', 'planet2', 'planet3'],
                     sParamName='dIceAlbedo',
                     sFileName='planet1',
@@ -577,13 +579,13 @@ class TestSharedParameterOutput:
             config.vplanet = {'inpath': tmpdir}
             config.parameters = [
                 MagicMock(
-                    bIsShared=True,
+                    units='', bIsShared=True,
                     bodies=['planet1', 'planet2'],
                     sParamName='dIceAlbedo',
                     sFileName='planet1',
                 ),
                 MagicMock(
-                    bIsShared=False,
+                    units='', bIsShared=False,
                     bodies=None,
                     sParamName='dMass',
                     sFileName='star',
@@ -612,13 +614,13 @@ class TestSharedParameterOutput:
             config.vplanet = {'inpath': tmpdir}
             config.parameters = [
                 MagicMock(
-                    bIsShared=True,
+                    units='', bIsShared=True,
                     bodies=['planet1', 'planet2'],
                     sParamName='dIceAlbedo',
                     sFileName='planet1',
                 ),
                 MagicMock(
-                    bIsShared=False,
+                    units='', bIsShared=False,
                     bodies=None,
                     sParamName='dObliquity',
                     sFileName='planet1',
@@ -642,7 +644,7 @@ class TestSharedParameterOutput:
             config.vplanet = {'inpath': tmpdir}
             config.parameters = [
                 MagicMock(
-                    bIsShared=True,
+                    units='', bIsShared=True,
                     bodies=['planet1', 'planet2'],
                     sParamName='dIceAlbedo',
                     sFileName='planet1',

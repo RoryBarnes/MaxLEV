@@ -91,8 +91,19 @@ After a successful run, ``MaxLEV`` generates:
 
 2. **MaxLEV input files** (``*_maxlev.in``): For each VPLanet input file that
    contains optimized parameters, a new file is created with the maximum
-   likelihood values substituted. These files are placed in the same directory
-   as the template files.
+   likelihood values substituted, and ``vpl_maxlev.in`` is always written with
+   ``saBodyFiles`` pointing at them, so ``vplanet vpl_maxlev.in`` runs the
+   best-fit model. These files are placed in the same directory as the
+   template files.
+
+   Each value is written in the units its file declares (the ``sUnit*``
+   lines, or VPLanet's defaults), converted with VPLanet's own constants:
+   a ``dex()`` parameter is written as its physical value, and a time fitted
+   in Gyr is written in the template's ``sUnitTime``. The files also carry the
+   two settings ``vplanet_inference`` applied during the fit: ``dAge`` in
+   every body file is its initial age (5 Myr by default), and a fitted
+   ``dStopTime`` also sets ``dOutputTime``, because VPLanet's output cadence
+   changes its final values slightly.
 
 3. **Checkpoint file** (differential evolution only; default:
    ``<name>_checkpoint.json``): The population and its objective values,
@@ -108,6 +119,7 @@ Example output structure:
         earth_maxlev.in    # Generated with ML values
         sun.in
         vpl.in
+        vpl_maxlev.in      # Runs the best fit: vplanet vpl_maxlev.in
     <method>_results.txt
 
 Timeout Handling
