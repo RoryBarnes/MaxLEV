@@ -5,7 +5,15 @@ import re
 import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+
+from .units import fParseUnitString
+from .vplanetunits import (
+    fdConvertToTemplateUnits,
+    fdFactorToSi,
+    fdictUnitSystemForFile,
+    flistReadBodyFiles,
+)
 
 
 def _flistFileNamesForParameter(param) -> List[str]:
@@ -16,28 +24,95 @@ def _flistFileNamesForParameter(param) -> List[str]:
 
 
 def _dictGroupParamsByFile(daBestParams, config) -> Dict[str, List[tuple]]:
-    """Group parameter values by the body file they belong to."""
+    """Group (name, value, unit) by the input file each parameter belongs to."""
     dictParamsByFile = {}
     for i, param in enumerate(config.parameters):
+        unitUser = fParseUnitString(param.units)
         for sFileName in _flistFileNamesForParameter(param):
             if sFileName not in dictParamsByFile:
                 dictParamsByFile[sFileName] = []
             dictParamsByFile[sFileName].append(
-                (param.sParamName, daBestParams[i])
+                (param.sParamName, daBestParams[i], unitUser)
             )
     return dictParamsByFile
 
 
-def _fnWriteMaxLEVFile(sInpath, sFileName, listParams):
+def _fbFileSetsOption(pathInputFile: Path, sOption: str) -> bool:
+    """True when an input file has an uncommented line setting sOption."""
+    with open(pathInputFile, 'r') as f:
+        for sLine in f:
+            listTokens = sLine.split('#')[0].split()
+            if listTokens and listTokens[0] == sOption:
+                return True
+    return False
+
+
+def _flistInitialAgeOverride(sFileName, listParams, dTimeInitSeconds,
+                             dictUnitSystem, pathInputFile) -> List[tuple]:
+    """Return the dAge vplanet_inference wrote into this body file, if any.
+
+    vplanet_inference replaces dAge in every body file with its time_init,
+    so the fitted model started from that age, not the template's.
+    """
+    if dTimeInitSeconds is None or not _fbFileSetsOption(pathInputFile, 'dAge'):
+        return []
+    if any(tParam[0] == 'dAge' for tParam in listParams):
+        print(f"  Warning: vplanet_inference replaced the fitted "
+              f"{sFileName}.dAge with its time_init during the fit; "
+              f"writing the fitted value.")
+        return []
+    dFactor = fdFactorToSi('time', dictUnitSystem['time'])
+    return [('dAge', dTimeInitSeconds / dFactor)]
+
+
+def _flistConvertedParams(sFileName, listParams, pathPrimaryFile,
+                          pathInputFile, dTimeInitSeconds) -> List[tuple]:
+    """Express each best-fit value in the units its input file declares."""
+    dictUnitSystem = fdictUnitSystemForFile(pathPrimaryFile, pathInputFile)
+    listConverted = [
+        (sName, fdConvertToTemplateUnits(dValue, unitUser, dictUnitSystem,
+                                         f"{sFileName}.{sName}"))
+        for sName, dValue, unitUser in listParams
+    ]
+    if pathInputFile != pathPrimaryFile:
+        listConverted += _flistInitialAgeOverride(
+            sFileName, listParams, dTimeInitSeconds, dictUnitSystem,
+            pathInputFile)
+    listConverted += _flistOutputTimeMatch(listConverted, pathInputFile)
+    return listConverted
+
+
+def _flistOutputTimeMatch(listConverted, pathInputFile) -> List[tuple]:
+    """Set dOutputTime to a fitted dStopTime, as vplanet_inference does.
+
+    VPLanet shortens timesteps to land on output times, so the output
+    cadence changes the final values slightly; matching it reproduces
+    the fitted model exactly.
+    """
+    dictConverted = dict(listConverted)
+    if ('dStopTime' not in dictConverted or 'dOutputTime' in dictConverted
+            or not _fbFileSetsOption(pathInputFile, 'dOutputTime')):
+        return []
+    return [('dOutputTime', dictConverted['dStopTime'])]
+
+
+def _fnWriteMaxLEVFile(pathInpath, sFileName, listParams, pathPrimaryFile,
+                       dTimeInitSeconds=None, dictRenamedBodies=None):
     """Write a single *_maxlev.in file, returning its path or None."""
-    sInputFilePath = Path(sInpath) / f"{sFileName}.in"
-    sOutputFilePath = Path(sInpath) / f"{sFileName}_maxlev.in"
+    sInputFilePath = Path(pathInpath) / f"{sFileName}.in"
+    sOutputFilePath = Path(pathInpath) / f"{sFileName}_maxlev.in"
 
     if not sInputFilePath.exists():
         print(f"  Warning: Template file not found: {sInputFilePath}")
         return None
 
-    listOutputLines = _flistUpdateInputFile(sInputFilePath, listParams)
+    listConverted = _flistConvertedParams(
+        sFileName, listParams, pathPrimaryFile, sInputFilePath,
+        dTimeInitSeconds)
+    listOutputLines = _flistUpdateInputFile(sInputFilePath, listConverted)
+    if dictRenamedBodies:
+        listOutputLines = _flistRenameBodyFiles(listOutputLines,
+                                                dictRenamedBodies)
     with open(sOutputFilePath, 'w') as f:
         f.writelines(listOutputLines)
 
@@ -45,24 +120,82 @@ def _fnWriteMaxLEVFile(sInpath, sFileName, listParams):
     return str(sOutputFilePath)
 
 
-def fnGenerateMaxLEVInputFiles(daBestParams: np.ndarray,
-                               config) -> List[str]:
+def _flistRenameBodyFiles(listLines, dictRenamedBodies) -> List[str]:
+    """Point saBodyFiles (and its '$' continuation lines) at new names."""
+    listRenamed = []
+    bInBodyList = False
+    for sLine in listLines:
+        sCode, sHash, sComment = sLine.partition('#')
+        listTokens = sCode.split()
+        if listTokens and listTokens[0] == 'saBodyFiles':
+            bInBodyList = True
+        if bInBodyList and listTokens:
+            for sOld, sNew in dictRenamedBodies.items():
+                sCode = re.sub(r'(?<!\S)' + re.escape(sOld) + r'(?!\S)',
+                               sNew, sCode)
+            bInBodyList = listTokens[-1] == '$'
+            sLine = sCode + sHash + sComment
+        listRenamed.append(sLine)
+    return listRenamed
+
+
+def _flistBodyFilesToWrite(dictParamsByFile, listBodyStems, sPrimaryStem,
+                           pathInpath, dTimeInitSeconds) -> List[str]:
+    """Body files that differ from their templates in the fitted model."""
+    listToWrite = [s for s in dictParamsByFile if s != sPrimaryStem]
+    if dTimeInitSeconds is None:
+        return listToWrite
+    for sStem in listBodyStems:
+        pathBody = Path(pathInpath) / f"{sStem}.in"
+        if (sStem not in listToWrite and pathBody.exists()
+                and _fbFileSetsOption(pathBody, 'dAge')):
+            listToWrite.append(sStem)
+    return listToWrite
+
+
+def fnGenerateMaxLEVInputFiles(daBestParams: np.ndarray, config,
+                               dTimeInitSeconds: Optional[float] = None
+                               ) -> List[str]:
     """
-    Generate *_maxlev.in files with best-fit parameter values.
+    Generate *_maxlev.in files that run the best fit directly in VPLanet.
+
+    Each best-fit value is converted to the units its file declares (the
+    sUnit* lines, or VPLanet's defaults), because the fit itself ran in SI.
+    When the primary file exists, <primary>_maxlev.in is always written,
+    with saBodyFiles naming the generated body files, so that
+    ``vplanet vpl_maxlev.in`` runs the best-fit model.
 
     Args:
-        daBestParams: Array of best-fit parameter values
+        daBestParams: Array of best-fit parameter values, in config units
         config: MaxLEVConfig object
+        dTimeInitSeconds: Initial age (s) vplanet_inference wrote into
+            every body file's dAge during the fit; None leaves dAge alone
 
     Returns:
         List of paths to generated files
     """
-    sInpath = config.vplanet.get('inpath', '.')
+    pathInpath = Path(config.vplanet.get('inpath', '.'))
+    pathPrimary = pathInpath / config.vplanet.get('vplfile', 'vpl.in')
+    sPrimaryStem = pathPrimary.stem
     dictParamsByFile = _dictGroupParamsByFile(daBestParams, config)
+    listBodyStems = [Path(s).stem for s in flistReadBodyFiles(pathPrimary)]
 
     listGeneratedFiles = []
-    for sFileName, listParams in dictParamsByFile.items():
-        sPath = _fnWriteMaxLEVFile(sInpath, sFileName, listParams)
+    dictRenamedBodies = {}
+    for sFileName in _flistBodyFilesToWrite(dictParamsByFile, listBodyStems,
+                                            sPrimaryStem, pathInpath,
+                                            dTimeInitSeconds):
+        sPath = _fnWriteMaxLEVFile(pathInpath, sFileName,
+                                   dictParamsByFile.get(sFileName, []),
+                                   pathPrimary, dTimeInitSeconds)
+        if sPath is not None:
+            listGeneratedFiles.append(sPath)
+            dictRenamedBodies[f"{sFileName}.in"] = Path(sPath).name
+    if pathPrimary.exists() or sPrimaryStem in dictParamsByFile:
+        sPath = _fnWriteMaxLEVFile(pathInpath, sPrimaryStem,
+                                   dictParamsByFile.get(sPrimaryStem, []),
+                                   pathPrimary, dTimeInitSeconds,
+                                   dictRenamedBodies)
         if sPath is not None:
             listGeneratedFiles.append(sPath)
     return listGeneratedFiles
@@ -78,10 +211,11 @@ def _flistUpdateInputFile(pathInputFile: Path,
 
 
 def _fsFormatValue(dValue: float) -> str:
-    """Format a numeric value for VPLanet input files."""
+    """Format a value for VPLanet input files to 11 significant digits."""
     if abs(dValue) >= 1e4 or (abs(dValue) < 1e-3 and dValue != 0):
-        return f"{dValue:.6e}"
-    return f"{dValue:.6f}".rstrip('0').rstrip('.')
+        sMantissa, sExponent = f"{dValue:.10e}".split('e')
+        return f"{sMantissa.rstrip('0').rstrip('.')}e{sExponent}"
+    return f"{dValue:.11g}"
 
 
 def _fsUpdateLine(sLine: str, dictParamValues: Dict[str, float]) -> str:
@@ -133,7 +267,16 @@ def fnSaveResults(daBestParams: np.ndarray, dBestValue: float,
 
     print(f"\n[OK] Results saved: {sFilepath}")
     print("\nGenerating MaxLEV input files...")
-    fnGenerateMaxLEVInputFiles(daBestParams, config)
+    fnGenerateMaxLEVInputFiles(daBestParams, config,
+                               _fdTimeInitSeconds(model))
+
+
+def _fdTimeInitSeconds(model) -> Optional[float]:
+    """Initial age (s) vplanet_inference wrote into each body file."""
+    dTimeInit = getattr(getattr(model, 'vpm', None), 'time_init', None)
+    if isinstance(dTimeInit, (int, float, np.floating)):
+        return float(dTimeInit)
+    return None
 
 
 def _fnWriteHeader(f, sName, bHasPriors, sSourceNote=None):

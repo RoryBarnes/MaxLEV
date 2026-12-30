@@ -54,6 +54,8 @@ def fParseUnitString(sUnitString: str) -> u.Unit:
     Raises:
         ValueError: If unit string cannot be parsed
     """
+    if not isinstance(sUnitString, str):
+        raise TypeError(f"Unit must be a string, got {type(sUnitString).__name__}")
     sUnitString = sUnitString.strip()
 
     if sUnitString == '':
